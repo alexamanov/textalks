@@ -1,0 +1,35 @@
+# Python virtual environments
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Model weights and checkpoints (large, reproducible via download scripts)
+models/
+external/
+
+# Generated/test audio, retelling texts, and personal voice-reference work --
+# this whole tree is full of real names and one-off experiment scripts, not
+# just audio; use `git add -f` for anything specifically worth keeping as a
+# public example.
+samples/
+
+# Caches
+.cache/
+.claude/
+
+# OS junk
+.DS_Store
+
+# Personal project journal and one-off scripts -- full of real names/voices/
+# incident narratives specific to this user's setup, not meant for the public
+# repo. podcastify/ itself is the general-purpose library and stays tracked.
+wiki/
+CLAUDE.md
+scripts/
+sources/
+
+# Accidentally-saved Claude Code session transcripts (not project content)
+conversation-*.txt
+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt
