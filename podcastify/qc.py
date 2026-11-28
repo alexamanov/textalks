@@ -429,12 +429,77 @@ def check_text_fidelity(audio_path: Path, expected_text: str, min_confidence: fl
     return issues
 
 
+def check_word_pacing_anomalies(audio_path: Path, mad_multiplier: float = 3.5) -> list[QCIssue]:
+    """Flags individual words whose speaking rate (seconds per character) is a
+    robust outlier relative to every other word in the same file -- targets the
+    "stretched word" artifact documented as an unsolved, recurring problem across
+    several voices/adapters (`wiki/tech-debt.md`), not general "naturalness".
+
+    Tested 2026-08-31 against 10 real, already-listened-to project samples with
+    known user verdicts (5 explicitly judged good, 5 explicitly judged bad): flagged
+    a stretched-word outlier in 3/5 bad clips and 1/5 good clips. It specifically
+    caught the cases where the user named a *particular word* as robotic/unclear
+    (e.g. "скрывая"/"разговаривая"/"вечер" in `rich_stressmark_round3_mv2.mp3`) --
+    but missed bad verdicts driven by overall voice/timbre quality rather than one
+    word's timing (e.g. "хрипло" on a bad zero-shot clone). A prior hypothesis
+    (classical jitter/shimmer/HNR voice-quality metrics via parselmouth, the same
+    kind of per-utterance acoustic score) was tested on the same 10 samples FIRST
+    and showed no separation at all -- group means for jitter/shimmer/HNR were
+    within noise of each other, and on the cleanest matched pair available (same
+    voice/reference/text, only sampling params differed) the metrics pointed the
+    *wrong* direction relative to the user's verdict. Not retried here; use this
+    duration-based check instead for this specific artifact class.
+
+    This is a narrow, evidence-based signal for one artifact class on a small
+    (n=10) validation set, not a general quality score -- treat a flag here the
+    same way as `check_text_fidelity`'s low-confidence flags: "worth listening to",
+    not "confirmed broken", and a clean report doesn't mean the file has no other
+    problems (voice-quality issues this check can't see at all).
+    """
+    model = _get_model()
+    segments, _ = model.transcribe(str(audio_path), language="ru", word_timestamps=True)
+    words = [w for seg in segments for w in seg.words]
+
+    rates = []  # (word, start, end, seconds_per_char)
+    for w in words:
+        text = re.sub(r"[^\wа-яё]", "", w.word.lower())
+        dur = w.end - w.start
+        if len(text) >= 2 and dur > 0:
+            rates.append((w.word.strip(), w.start, w.end, dur / len(text)))
+
+    if len(rates) < 5:
+        return []  # too few words for a per-file robust baseline to mean anything
+
+    values = np.array([r[3] for r in rates])
+    median = float(np.median(values))
+    mad = float(np.median(np.abs(values - median))) or 1e-6
+    issues: list[QCIssue] = []
+    for word, start, end, rate in rates:
+        z = (rate - median) / (1.4826 * mad)
+        if z > mad_multiplier:
+            issues.append(
+                QCIssue(
+                    kind="stretched_word",
+                    start=start,
+                    end=end,
+                    detail=f"{word!r} spoken at {rate:.3f}s/char, {z:.1f}x this file's own MAD above "
+                    f"its median pace -- possible stretched-word/robotic artifact, spot check by ear",
+                )
+            )
+    return issues
+
+
 def scan_final_audio(audio_path: Path, expected_text: str, expected_pauses_ms: list[int]) -> list[QCIssue]:
     """Runs the full post-assembly QC pass: pause/silence structure (VAD) +
-    text fidelity and ASR-confidence (Whisper diff). Not a replacement for
-    listening -- a triage pass to make listening targeted instead of blind.
+    text fidelity and ASR-confidence (Whisper diff) + per-word pacing outliers.
+    Not a replacement for listening -- a triage pass to make listening targeted
+    instead of blind.
     """
-    return check_pause_integrity(audio_path, expected_pauses_ms) + check_text_fidelity(audio_path, expected_text)
+    return (
+        check_pause_integrity(audio_path, expected_pauses_ms)
+        + check_text_fidelity(audio_path, expected_text)
+        + check_word_pacing_anomalies(audio_path)
+    )
 
 
 def format_qc_report(issues: list[QCIssue]) -> str:
